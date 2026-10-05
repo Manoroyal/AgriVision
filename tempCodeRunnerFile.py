@@ -11,6 +11,13 @@ from datetime import datetime
 
 
 # ============================================================
+# BASE DIRECTORY
+# ============================================================
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+# ============================================================
 # DATA.GOV.IN API
 # ============================================================
 
@@ -27,8 +34,68 @@ API_URL = (
 # MODEL FILES
 # ============================================================
 
-MARKET_MODEL_FILE = "market_price_model.pkl"
-MARKET_FEATURES_FILE = "market_price_features.pkl"
+CROP_MODEL_FILE = os.path.join(
+    BASE_DIR,
+    "crop_model.pkl"
+)
+
+MARKET_MODEL_FILE = os.path.join(
+    BASE_DIR,
+    "market_price_model.pkl"
+)
+
+MARKET_FEATURES_FILE = os.path.join(
+    BASE_DIR,
+    "market_price_features.pkl"
+)
+
+
+# ============================================================
+# LOAD CROP MODEL
+# ============================================================
+
+crop_model = None
+
+print("Looking for crop model at:")
+print(CROP_MODEL_FILE)
+
+print(
+    "Crop model file exists:",
+    os.path.exists(CROP_MODEL_FILE)
+)
+
+try:
+
+    crop_model = joblib.load(
+        CROP_MODEL_FILE
+    )
+
+    print(
+        "Crop recommendation model loaded successfully."
+    )
+
+    if hasattr(
+        crop_model,
+        "feature_names_in_"
+    ):
+
+        print(
+            "Crop model features:",
+            list(
+                crop_model.feature_names_in_
+            )
+        )
+
+except Exception as error:
+
+    print(
+        "WARNING: Crop model could not be loaded."
+    )
+
+    print(
+        "ERROR:",
+        error
+    )
 
 
 # ============================================================
@@ -48,7 +115,10 @@ try:
         MARKET_FEATURES_FILE
     )
 
-    print("Market price model loaded successfully.")
+    print(
+        "Market price model loaded successfully."
+    )
+
     print(
         "Expected features:",
         len(market_price_features)
@@ -57,9 +127,18 @@ try:
 except Exception as error:
 
     print()
-    print("WARNING")
-    print("Market price model could not be loaded.")
-    print(error)
+    print(
+        "WARNING"
+    )
+
+    print(
+        "Market price model could not be loaded."
+    )
+
+    print(
+        error
+    )
+
     print()
 
 
@@ -67,17 +146,20 @@ except Exception as error:
 # SENSOR DATA
 # ============================================================
 
-# IMPORTANT:
-# None means "no data".
-# We do NOT use 0 as fake/default sensor data.
-
 latest_data = {
+
     "moisture": None,
+
     "temperature": None,
+
     "ph": None,
+
     "n": None,
+
     "p": None,
+
     "k": None
+
 }
 
 last_update_time = None
@@ -90,26 +172,43 @@ last_update_time = None
 def sensor_data_available():
 
     required = [
+
         "moisture",
+
+        "temperature",
+
         "ph",
+
         "n",
+
         "p",
+
         "k"
+
     ]
+
+    if last_update_time is None:
+
+        return False
 
     for field in required:
 
-        value = latest_data.get(field)
+        value = latest_data.get(
+            field
+        )
 
         if value is None:
+
             return False
 
         try:
 
-            if float(value) <= 0:
-                return False
+            float(value)
 
-        except:
+        except (
+            TypeError,
+            ValueError
+        ):
 
             return False
 
@@ -122,15 +221,241 @@ def sensor_data_available():
 
 def recommend(data):
 
-    # We are NOT returning fake crops.
-    #
-    # Your crop_model.pkl is already present, but we have not
-    # established its exact input feature structure in this
-    # conversation.
-    #
-    # Therefore we do not invent a prediction.
+    if crop_model is None:
 
-    return []
+        return []
+
+
+    try:
+
+        # ------------------------------------------------------
+        # CROP MODEL FEATURES
+        #
+        # Standard Crop.csv structure:
+        # N, P, K, temperature, humidity, ph, rainfall
+        #
+        # Your ESP32 provides:
+        # N, P, K, temperature, moisture, pH
+        #
+        # Moisture is used as humidity.
+        # ------------------------------------------------------
+
+        input_data = {
+
+            "N":
+                float(
+                    data["n"]
+                ),
+
+            "P":
+                float(
+                    data["p"]
+                ),
+
+            "K":
+                float(
+                    data["k"]
+                ),
+
+            "temperature":
+                float(
+                    data["temperature"]
+                ),
+
+            "humidity":
+                float(
+                    data["moisture"]
+                ),
+
+            "ph":
+                float(
+                    data["ph"]
+                ),
+
+            # No rainfall sensor is currently
+            # available in the ESP32 packet.
+            "rainfall": 0.0
+
+        }
+
+
+        # ------------------------------------------------------
+        # USE THE FEATURES STORED BY THE MODEL
+        # ------------------------------------------------------
+
+        if hasattr(
+            crop_model,
+            "feature_names_in_"
+        ):
+
+            expected_features = list(
+                crop_model.feature_names_in_
+            )
+
+            row = {}
+
+            for feature in expected_features:
+
+                if feature in input_data:
+
+                    row[feature] = input_data[
+                        feature
+                    ]
+
+                else:
+
+                    # Case-insensitive matching
+                    found = False
+
+                    for key in input_data:
+
+                        if key.lower() == feature.lower():
+
+                            row[feature] = input_data[
+                                key
+                            ]
+
+                            found = True
+
+                            break
+
+                    if not found:
+
+                        row[feature] = 0.0
+
+
+            df = pd.DataFrame(
+                [row],
+                columns=expected_features
+            )
+
+        else:
+
+            # Standard Crop.csv feature order
+            df = pd.DataFrame(
+                [[
+                    input_data["N"],
+                    input_data["P"],
+                    input_data["K"],
+                    input_data["temperature"],
+                    input_data["humidity"],
+                    input_data["ph"],
+                    input_data["rainfall"]
+                ]],
+                columns=[
+                    "N",
+                    "P",
+                    "K",
+                    "temperature",
+                    "humidity",
+                    "ph",
+                    "rainfall"
+                ]
+            )
+
+
+        # ------------------------------------------------------
+        # PREDICT
+        # ------------------------------------------------------
+
+        prediction = crop_model.predict(
+            df
+        )[0]
+
+
+        # ------------------------------------------------------
+        # TOP PREDICTIONS
+        # ------------------------------------------------------
+
+        results = []
+
+
+        if hasattr(
+            crop_model,
+            "predict_proba"
+        ):
+
+            probabilities = (
+                crop_model.predict_proba(
+                    df
+                )[0]
+            )
+
+            classes = (
+                crop_model.classes_
+            )
+
+
+            ranked = sorted(
+
+                zip(
+                    classes,
+                    probabilities
+                ),
+
+                key=lambda x: x[1],
+
+                reverse=True
+
+            )
+
+
+            for crop, probability in ranked[:3]:
+
+                results.append({
+
+                    "crop":
+                        str(crop),
+
+                    "confidence":
+                        round(
+                            float(
+                                probability
+                            ) * 100,
+                            2
+                        )
+
+                })
+
+
+        else:
+
+            results.append({
+
+                "crop":
+                    str(prediction),
+
+                "confidence":
+                    100.0
+
+            })
+
+
+        print()
+        print(
+            "CROP RECOMMENDATION"
+        )
+
+        print(
+            results
+        )
+
+
+        return results
+
+
+    except Exception as error:
+
+        print()
+        print(
+            "CROP MODEL ERROR:"
+        )
+
+        print(
+            error
+        )
+
+        return []
 
 
 # ============================================================
@@ -147,52 +472,117 @@ def get_market_data(
     # DO NOT ALLOW EMPTY INPUT
     # --------------------------------------------------------
 
-    if not crop or not state or not district:
+    if (
+        not crop
+        or not state
+        or not district
+    ):
 
         return {
+
             "status": "no_data",
+
             "message":
                 "State, district and commodity are required."
+
         }
+
 
     # --------------------------------------------------------
     # API KEY CHECK
     # --------------------------------------------------------
 
     if (
-        not API_KEY or
-        API_KEY == "PUT_YOUR_WORKING_API_KEY_HERE"
+        not API_KEY
+        or
+        API_KEY ==
+        "PUT_YOUR_WORKING_API_KEY_HERE"
     ):
 
         return {
+
             "status": "error",
+
             "message":
                 "API key has not been configured in server.py."
+
         }
 
+
     print()
-    print("==============================================")
-    print("MARKET API REQUEST")
-    print("==============================================")
-    print("State    :", state)
-    print("District :", district)
-    print("Commodity:", crop)
+    print(
+        "=============================================="
+    )
+    print(
+        "MARKET API REQUEST"
+    )
+    print(
+        "=============================================="
+    )
+
+    print(
+        "State    :",
+        state
+    )
+
+    print(
+        "District :",
+        district
+    )
+
+    print(
+        "Commodity:",
+        crop
+    )
+
     print()
+
 
     # --------------------------------------------------------
     # PARAMETERS
     # --------------------------------------------------------
 
     params = [
-        ("api-key", API_KEY),
-        ("format", "json"),
-        ("limit", "100"),
-        ("filters[State]", state),
-        ("filters[District]", district),
-        ("filters[Commodity]", crop)
+
+        (
+            "api-key",
+            API_KEY
+        ),
+
+        (
+            "format",
+            "json"
+        ),
+
+        (
+            "limit",
+            "100"
+        ),
+
+        (
+            "filters[State]",
+            state
+        ),
+
+        (
+            "filters[District]",
+            district
+        ),
+
+        (
+            "filters[Commodity]",
+            crop
+        )
+
     ]
 
-    url = API_URL + "?" + urlencode(params)
+
+    url = (
+        API_URL
+        + "?"
+        + urlencode(params)
+    )
+
 
     try:
 
@@ -201,41 +591,63 @@ def get_market_data(
         # ----------------------------------------------------
 
         result = subprocess.run(
+
             [
+
                 "curl",
+
                 "-s",
+
                 "--max-time",
                 "60",
+
                 url
+
             ],
+
             capture_output=True,
+
             text=True
+
         )
 
-        # ----------------------------------------------------
-        # CURL ERROR
-        # ----------------------------------------------------
 
         if result.returncode != 0:
 
-            print("CURL ERROR:")
-            print(result.stderr)
+            print(
+                "CURL ERROR:"
+            )
+
+            print(
+                result.stderr
+            )
 
             return {
+
                 "status": "error",
+
                 "message":
                     "Could not connect to data.gov.in."
+
             }
 
-        raw_response = result.stdout.strip()
+
+        raw_response = (
+            result.stdout.strip()
+        )
+
 
         if not raw_response:
 
             return {
+
                 "status": "error",
+
                 "message":
                     "data.gov.in returned an empty response."
+
             }
+
 
         # ----------------------------------------------------
         # JSON
@@ -249,14 +661,23 @@ def get_market_data(
 
         except json.JSONDecodeError:
 
-            print("Invalid API response:")
-            print(raw_response[:1000])
+            print(
+                "Invalid API response:"
+            )
+
+            print(
+                raw_response[:1000]
+            )
 
             return {
+
                 "status": "error",
+
                 "message":
                     "data.gov.in did not return valid JSON."
+
             }
+
 
         # ----------------------------------------------------
         # API ERROR
@@ -270,10 +691,14 @@ def get_market_data(
             )
 
             return {
+
                 "status": "error",
+
                 "message":
                     data["error"]
+
             }
+
 
         # ----------------------------------------------------
         # RECORDS
@@ -284,18 +709,24 @@ def get_market_data(
             []
         )
 
+
         print(
             "Records received:",
             len(records)
         )
 
+
         if not records:
 
             return {
+
                 "status": "no_data",
+
                 "message":
                     "No market records found for the selected State, District and Commodity."
+
             }
+
 
         # ----------------------------------------------------
         # SORT RECORDS BY DATE
@@ -307,24 +738,35 @@ def get_market_data(
                 "Arrival_Date"
             )
 
+
             if not date_text:
+
                 return datetime.min
+
 
             try:
 
                 return datetime.strptime(
+
                     date_text,
+
                     "%d/%m/%Y"
+
                 )
 
             except:
 
                 return datetime.min
 
+
         records.sort(
+
             key=get_date,
+
             reverse=True
+
         )
+
 
         # ----------------------------------------------------
         # LATEST VALID RECORD
@@ -332,52 +774,90 @@ def get_market_data(
 
         latest = None
 
+
         for record in records:
 
-            if record.get("Arrival_Date"):
+            if record.get(
+                "Arrival_Date"
+            ):
 
                 latest = record
+
                 break
+
 
         if latest is None:
 
             return {
+
                 "status": "no_data",
+
                 "message":
                     "Market records were returned, but no valid arrival date was found."
+
             }
+
 
         # ----------------------------------------------------
         # REQUIRED PRICE FIELDS
         # ----------------------------------------------------
 
         min_price = pd.to_numeric(
-            latest.get("Min_Price"),
+
+            latest.get(
+                "Min_Price"
+            ),
+
             errors="coerce"
+
         )
+
 
         max_price = pd.to_numeric(
-            latest.get("Max_Price"),
+
+            latest.get(
+                "Max_Price"
+            ),
+
             errors="coerce"
+
         )
+
 
         modal_price = pd.to_numeric(
-            latest.get("Modal_Price"),
+
+            latest.get(
+                "Modal_Price"
+            ),
+
             errors="coerce"
+
         )
 
-        # We need valid price information.
+
         if (
-            pd.isna(min_price) or
-            pd.isna(max_price) or
+
+            pd.isna(min_price)
+
+            or
+
+            pd.isna(max_price)
+
+            or
+
             pd.isna(modal_price)
+
         ):
 
             return {
+
                 "status": "no_data",
+
                 "message":
                     "Latest market record does not contain valid price values."
+
             }
+
 
         # ----------------------------------------------------
         # RETURN ACTUAL MARKET RECORD
@@ -385,7 +865,8 @@ def get_market_data(
 
         market_data = {
 
-            "status": "ok",
+            "status":
+                "ok",
 
             "date":
                 latest.get(
@@ -423,46 +904,75 @@ def get_market_data(
                 ),
 
             "min_price":
-                float(min_price),
+                float(
+                    min_price
+                ),
 
             "max_price":
-                float(max_price),
+                float(
+                    max_price
+                ),
 
             "modal_price":
-                float(modal_price)
+                float(
+                    modal_price
+                )
+
         }
 
+
         print()
-        print("LATEST MARKET RECORD")
-        print("--------------------")
+        print(
+            "LATEST MARKET RECORD"
+        )
+
+        print(
+            "--------------------"
+        )
+
         print(
             "Date:",
             market_data["date"]
         )
+
         print(
             "Commodity:",
             market_data["commodity"]
         )
+
         print(
             "Market:",
             market_data["market"]
         )
+
         print(
             "Modal price:",
             market_data["modal_price"]
         )
 
+
         return market_data
+
 
     except Exception as error:
 
         print()
-        print("MARKET API ERROR:")
-        print(error)
+        print(
+            "MARKET API ERROR:"
+        )
+
+        print(
+            error
+        )
+
 
         return {
+
             "status": "error",
-            "message": str(error)
+
+            "message":
+                str(error)
+
         }
 
 
@@ -477,18 +987,26 @@ def predict_market_price(
     if market_price_model is None:
 
         return {
+
             "status": "error",
+
             "message":
                 "Market price model is not loaded."
+
         }
+
 
     if not market_price_features:
 
         return {
+
             "status": "error",
+
             "message":
                 "Market model feature file is not loaded."
+
         }
+
 
     try:
 
@@ -496,103 +1014,173 @@ def predict_market_price(
         # READ ACTUAL MARKET DATA
         # ----------------------------------------------------
 
-        arrival_date = market_data.get(
-            "date"
+        arrival_date = (
+            market_data.get(
+                "date"
+            )
         )
 
-        commodity = market_data.get(
-            "commodity"
+        commodity = (
+            market_data.get(
+                "commodity"
+            )
         )
 
-        district = market_data.get(
-            "district"
+        district = (
+            market_data.get(
+                "district"
+            )
         )
 
-        market = market_data.get(
-            "market"
+        market = (
+            market_data.get(
+                "market"
+            )
         )
 
-        state = market_data.get(
-            "state"
+        state = (
+            market_data.get(
+                "state"
+            )
         )
 
-        variety = market_data.get(
-            "variety"
+        variety = (
+            market_data.get(
+                "variety"
+            )
         )
 
-        grade = market_data.get(
-            "grade"
+        grade = (
+            market_data.get(
+                "grade"
+            )
         )
+
 
         min_price = pd.to_numeric(
+
             market_data.get(
                 "min_price"
             ),
+
             errors="coerce"
+
         )
 
+
         max_price = pd.to_numeric(
+
             market_data.get(
                 "max_price"
             ),
+
             errors="coerce"
+
         )
+
 
         # ----------------------------------------------------
         # REQUIRED VALUES
         # ----------------------------------------------------
 
         required_values = {
-            "Arrival_Date": arrival_date,
-            "Commodity": commodity,
-            "District": district,
-            "Market": market,
-            "State": state,
-            "Variety": variety,
-            "Grade": grade
+
+            "Arrival_Date":
+                arrival_date,
+
+            "Commodity":
+                commodity,
+
+            "District":
+                district,
+
+            "Market":
+                market,
+
+            "State":
+                state,
+
+            "Variety":
+                variety,
+
+            "Grade":
+                grade
+
         }
 
-        for name, value in required_values.items():
 
-            if value is None or str(value).strip() == "":
+        for name, value in (
+            required_values.items()
+        ):
+
+            if (
+                value is None
+                or
+                str(value).strip() == ""
+            ):
 
                 return {
-                    "status": "no_data",
+
+                    "status":
+                        "no_data",
+
                     "message":
                         f"Missing required model input: {name}"
+
                 }
 
-        if pd.isna(min_price) or pd.isna(max_price):
+
+        if (
+            pd.isna(min_price)
+            or
+            pd.isna(max_price)
+        ):
 
             return {
-                "status": "no_data",
+
+                "status":
+                    "no_data",
+
                 "message":
                     "Minimum or maximum market price is missing."
+
             }
+
 
         # ----------------------------------------------------
         # DATE
         # ----------------------------------------------------
 
         parsed_date = pd.to_datetime(
+
             arrival_date,
+
             dayfirst=True,
+
             errors="coerce"
+
         )
+
 
         if pd.isna(parsed_date):
 
             return {
-                "status": "no_data",
+
+                "status":
+                    "no_data",
+
                 "message":
                     "Invalid market arrival date."
+
             }
+
 
         # ----------------------------------------------------
         # CREATE SAME FEATURES USED DURING TRAINING
         # ----------------------------------------------------
 
         row = pd.DataFrame([
+
             {
 
                 "Commodity":
@@ -614,10 +1202,14 @@ def predict_market_price(
                     grade,
 
                 "Min_Price":
-                    float(min_price),
+                    float(
+                        min_price
+                    ),
 
                 "Max_Price":
-                    float(max_price),
+                    float(
+                        max_price
+                    ),
 
                 "Year":
                     parsed_date.year,
@@ -632,83 +1224,130 @@ def predict_market_price(
                     parsed_date.dayofweek
 
             }
+
         ])
+
 
         # ----------------------------------------------------
         # ONE HOT ENCODING
         # ----------------------------------------------------
 
         categorical_columns = [
+
             "Commodity",
+
             "District",
+
             "Market",
+
             "State",
+
             "Variety",
+
             "Grade"
+
         ]
 
+
         row = pd.get_dummies(
+
             row,
+
             columns=categorical_columns,
+
             dummy_na=True
+
         )
+
 
         # ----------------------------------------------------
         # MATCH TRAINING FEATURES
         # ----------------------------------------------------
 
         row = row.reindex(
+
             columns=market_price_features,
+
             fill_value=0
+
         )
 
+
         row = row.fillna(0)
+
 
         # ----------------------------------------------------
         # PREDICT
         # ----------------------------------------------------
 
-        prediction = market_price_model.predict(
-            row
-        )[0]
+        prediction = (
+            market_price_model.predict(
+                row
+            )[0]
+        )
+
 
         prediction = float(
             prediction
         )
 
-        # Never display a negative price.
+
         if prediction < 0:
 
             return {
-                "status": "error",
+
+                "status":
+                    "error",
+
                 "message":
                     "Model returned an invalid negative price."
+
             }
 
+
         print()
+
         print(
             "XGBoost predicted modal price:",
             prediction
         )
 
+
         return {
-            "status": "ok",
+
+            "status":
+                "ok",
+
             "predicted_modal_price":
                 round(
                     prediction,
                     2
                 )
+
         }
+
 
     except Exception as error:
 
         print()
-        print("XGBOOST ERROR:")
-        print(error)
+
+        print(
+            "XGBOOST ERROR:"
+        )
+
+        print(
+            error
+        )
+
 
         return {
-            "status": "error",
-            "message": str(error)
+
+            "status":
+                "error",
+
+            "message":
+                str(error)
+
         }
 
 
@@ -722,27 +1361,56 @@ def send_json(
     status_code=200
 ):
 
+    body = json.dumps(
+
+        response,
+
+        ensure_ascii=False
+
+    ).encode(
+        "utf-8"
+    )
+
+
     handler.send_response(
         status_code
     )
 
-    handler.send_header(
-        "Content-Type",
-        "application/json; charset=utf-8"
-    )
 
     handler.send_header(
-        "Cache-Control",
-        "no-store"
+
+        "Content-Type",
+
+        "application/json; charset=utf-8"
+
     )
+
+
+    handler.send_header(
+
+        "Cache-Control",
+
+        "no-store"
+
+    )
+
+
+    handler.send_header(
+
+        "Content-Length",
+
+        str(
+            len(body)
+        )
+
+    )
+
 
     handler.end_headers()
 
+
     handler.wfile.write(
-        json.dumps(
-            response,
-            ensure_ascii=False
-        ).encode("utf-8")
+        body
     )
 
 
@@ -765,46 +1433,145 @@ class Handler(
             self.path
         )
 
+
         path = parsed.path
+
 
         query = parse_qs(
             parsed.query
         )
 
+
         # ----------------------------------------------------
         # HOME
         # ----------------------------------------------------
 
-        if path == "/":
+        if (
+            path == "/"
+            or
+            path == "/index.html"
+        ):
 
             try:
 
+                index_file = os.path.join(
+
+                    BASE_DIR,
+
+                    "index.html"
+
+                )
+
+
+                print(
+                    "Serving index.html from:"
+                )
+
+                print(
+                    index_file
+                )
+
+
+                if not os.path.exists(
+                    index_file
+                ):
+
+                    print(
+                        "ERROR: index.html not found."
+                    )
+
+                    self.send_error(
+                        404,
+                        "index.html not found"
+                    )
+
+                    return
+
+
                 with open(
-                    "index.html",
+
+                    index_file,
+
                     "rb"
+
                 ) as f:
 
                     content = f.read()
 
-                self.send_response(200)
 
-                self.send_header(
-                    "Content-Type",
-                    "text/html; charset=utf-8"
+                self.send_response(
+                    200
                 )
 
+
+                self.send_header(
+
+                    "Content-Type",
+
+                    "text/html; charset=utf-8"
+
+                )
+
+
+                self.send_header(
+
+                    "Content-Length",
+
+                    str(
+                        len(content)
+                    )
+
+                )
+
+
+                self.send_header(
+
+                    "Cache-Control",
+
+                    "no-store"
+
+                )
+
+
                 self.end_headers()
+
 
                 self.wfile.write(
                     content
                 )
 
+
+                return
+
+
             except Exception as error:
 
-                self.send_error(
-                    500,
-                    str(error)
+                print(
+                    "ERROR SERVING INDEX.HTML:"
                 )
+
+                print(
+                    error
+                )
+
+
+                try:
+
+                    self.send_error(
+
+                        500,
+
+                        str(error)
+
+                    )
+
+                except:
+
+                    pass
+
+
+                return
+
 
         # ----------------------------------------------------
         # CSS
@@ -814,32 +1581,69 @@ class Handler(
 
             try:
 
+                css_file = os.path.join(
+
+                    BASE_DIR,
+
+                    "style.css"
+
+                )
+
+
                 with open(
-                    "style.css",
+
+                    css_file,
+
                     "rb"
+
                 ) as f:
 
                     content = f.read()
 
-                self.send_response(200)
 
-                self.send_header(
-                    "Content-Type",
-                    "text/css; charset=utf-8"
+                self.send_response(
+                    200
                 )
 
+
+                self.send_header(
+
+                    "Content-Type",
+
+                    "text/css; charset=utf-8"
+
+                )
+
+
+                self.send_header(
+
+                    "Content-Length",
+
+                    str(
+                        len(content)
+                    )
+
+                )
+
+
                 self.end_headers()
+
 
                 self.wfile.write(
                     content
                 )
 
+
             except Exception as error:
 
                 self.send_error(
+
                     500,
+
                     str(error)
+
                 )
+
 
         # ----------------------------------------------------
         # IMAGES
@@ -849,7 +1653,19 @@ class Handler(
             "/images/"
         ):
 
-            file_path = path.lstrip("/")
+            relative_path = path.lstrip(
+                "/"
+            )
+
+
+            file_path = os.path.join(
+
+                BASE_DIR,
+
+                relative_path
+
+            )
+
 
             if not os.path.exists(
                 file_path
@@ -861,7 +1677,8 @@ class Handler(
 
                 return
 
-            if file_path.endswith(
+
+            if file_path.lower().endswith(
                 ".jpg"
             ):
 
@@ -869,12 +1686,28 @@ class Handler(
                     "image/jpeg"
                 )
 
-            elif file_path.endswith(
+            elif file_path.lower().endswith(
+                ".jpeg"
+            ):
+
+                content_type = (
+                    "image/jpeg"
+                )
+
+            elif file_path.lower().endswith(
                 ".png"
             ):
 
                 content_type = (
                     "image/png"
+                )
+
+            elif file_path.lower().endswith(
+                ".webp"
+            ):
+
+                content_type = (
+                    "image/webp"
                 )
 
             else:
@@ -885,25 +1718,63 @@ class Handler(
 
                 return
 
-            with open(
-                file_path,
-                "rb"
-            ) as f:
 
-                content = f.read()
+            try:
 
-            self.send_response(200)
+                with open(
 
-            self.send_header(
-                "Content-Type",
-                content_type
-            )
+                    file_path,
 
-            self.end_headers()
+                    "rb"
 
-            self.wfile.write(
-                content
-            )
+                ) as f:
+
+                    content = f.read()
+
+
+                self.send_response(
+                    200
+                )
+
+
+                self.send_header(
+
+                    "Content-Type",
+
+                    content_type
+
+                )
+
+
+                self.send_header(
+
+                    "Content-Length",
+
+                    str(
+                        len(content)
+                    )
+
+                )
+
+
+                self.end_headers()
+
+
+                self.wfile.write(
+                    content
+                )
+
+
+            except Exception as error:
+
+                self.send_error(
+
+                    500,
+
+                    str(error)
+
+                )
+
 
         # ----------------------------------------------------
         # SENSOR DATA
@@ -914,19 +1785,28 @@ class Handler(
             if not sensor_data_available():
 
                 send_json(
+
                     self,
+
                     {
-                        "status": "no_data",
+
+                        "status":
+                            "no_data",
+
                         "message":
                             "Waiting for valid sensor data."
+
                     }
+
                 )
 
                 return
 
+
             response = {
 
-                "status": "ok",
+                "status":
+                    "ok",
 
                 "moisture":
                     latest_data[
@@ -962,12 +1842,18 @@ class Handler(
                     recommend(
                         latest_data
                     )
+
             }
 
+
             send_json(
+
                 self,
+
                 response
+
             )
+
 
         # ----------------------------------------------------
         # MARKET PRICE + XGBOOST
@@ -975,95 +1861,138 @@ class Handler(
 
         elif path == "/market-predict":
 
-            # IMPORTANT:
-            # There are NO default values.
-
             state = (
+
                 query.get(
                     "state",
                     [""]
                 )[0]
+
                 .strip()
+
             )
 
+
             district = (
+
                 query.get(
                     "district",
                     [""]
                 )[0]
+
                 .strip()
+
             )
 
+
             crop = (
+
                 query.get(
                     "commodity",
                     [""]
                 )[0]
+
                 .strip()
+
             )
 
+
             # -----------------------------------------------
-            # VALIDATE USER INPUT
+            # VALIDATE
             # -----------------------------------------------
 
             if (
-                not state or
-                not district or
+
+                not state
+                or
+                not district
+                or
                 not crop
+
             ):
 
                 send_json(
+
                     self,
+
                     {
-                        "status": "no_data",
+
+                        "status":
+                            "no_data",
+
                         "message":
                             "Please enter State, District and Commodity."
+
                     }
+
                 )
 
                 return
+
 
             # -----------------------------------------------
             # GET ACTUAL API DATA
             # -----------------------------------------------
 
             market_data = get_market_data(
+
                 crop,
+
                 state,
+
                 district
+
             )
+
 
             if market_data.get(
                 "status"
             ) != "ok":
 
                 send_json(
+
                     self,
+
                     market_data
+
                 )
 
                 return
+
 
             # -----------------------------------------------
             # XGBOOST
             # -----------------------------------------------
 
             prediction = (
+
                 predict_market_price(
+
                     market_data
+
                 )
+
             )
+
 
             response = {
+
                 **market_data,
+
                 "prediction":
                     prediction
+
             }
 
+
             send_json(
+
                 self,
+
                 response
+
             )
+
 
         # ----------------------------------------------------
         # UNKNOWN ROUTE
@@ -1084,6 +2013,7 @@ class Handler(
 
         global last_update_time
 
+
         # ----------------------------------------------------
         # ESP32 SENSOR UPDATE
         # ----------------------------------------------------
@@ -1096,55 +2026,92 @@ class Handler(
 
             return
 
+
         try:
 
             content_length = int(
+
                 self.headers.get(
+
                     "Content-Length",
+
                     "0"
+
                 )
+
             )
+
 
             if content_length <= 0:
 
                 send_json(
+
                     self,
+
                     {
-                        "status": "error",
+
+                        "status":
+                            "error",
+
                         "message":
                             "Empty request body."
+
                     },
+
                     400
+
                 )
 
                 return
 
+
             body = self.rfile.read(
+
                 content_length
+
             )
+
 
             data = json.loads(
-                body.decode("utf-8")
+
+                body.decode(
+                    "utf-8"
+                )
+
             )
 
+
             print()
+
             print(
                 "Received sensor data:"
             )
-            print(data)
+
+            print(
+                data
+            )
+
 
             # ------------------------------------------------
-            # ONLY UPDATE VALUES THAT ACTUALLY EXIST
+            # ONLY UPDATE VALUES THAT EXIST
             # ------------------------------------------------
 
             allowed_fields = [
+
                 "moisture",
+
                 "temperature",
+
                 "ph",
+
                 "n",
+
                 "p",
+
                 "k"
+
             ]
+
 
             for field in allowed_fields:
 
@@ -1152,8 +2119,11 @@ class Handler(
 
                     value = data[field]
 
+
                     if value is None:
+
                         continue
+
 
                     try:
 
@@ -1165,22 +2135,33 @@ class Handler(
 
                         continue
 
+
                     latest_data[
                         field
                     ] = value
+
 
             last_update_time = (
                 time.time()
             )
 
+
             send_json(
+
                 self,
+
                 {
-                    "status": "ok",
+
+                    "status":
+                        "ok",
+
                     "message":
                         "Sensor data received."
+
                 }
+
             )
+
 
         except Exception as error:
 
@@ -1189,45 +2170,76 @@ class Handler(
                 error
             )
 
+
             send_json(
+
                 self,
+
                 {
-                    "status": "error",
+
+                    "status":
+                        "error",
+
                     "message":
                         str(error)
+
                 },
+
                 400
+
             )
 
 
 # ============================================================
-# START ONE SERVER
+# START SERVER
 # ============================================================
 
 server = HTTPServer(
+
     ("0.0.0.0", 8000),
+
     Handler
+
+)
+
+
+print()
+
+print(
+    "=============================================="
+)
+
+print(
+    " SMART CROP PROJECT"
+)
+
+print(
+    "=============================================="
 )
 
 print()
-print("==============================================")
-print(" SMART CROP PROJECT")
-print("==============================================")
-print()
+
 print(
-    "Open only:"
+    "Open:"
 )
+
 print(
     "http://localhost:8000"
 )
+
 print()
+
 print(
-    "One server is running on port 8000."
+    "Server running on port 8000."
 )
+
 print()
+
 print(
-    "Waiting for ESP32 sensor data..."
+    "Waiting for ESP32 and market requests..."
 )
+
 print()
+
 
 server.serve_forever()
