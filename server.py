@@ -22,7 +22,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # ============================================================
 
 # PUT YOUR CURRENT WORKING / AUTHORIZED API KEY HERE
-API_KEY = "579b464db66ec23bdd000001a45abb90b19d48db76e87f2a09caffb2"
+API_KEY = "API "
 
 API_URL = (
     "https://api.data.gov.in/resource/"
